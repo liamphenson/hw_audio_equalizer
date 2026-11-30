@@ -476,22 +476,22 @@ module eq #(
                 end 
             end
             WR_FILTER: begin
-                
+                // Only use if needed
             end
             WR_BUFFER: begin
-                
+                // Only use if needed
             end
             EN: begin
-                
+                // Pull initial dummy samples before normal operation
             end
             SAMPLE: begin
-                
+                // Write the current sample to the DAC and sample from the ADC, then write the new sample to the DSP datapath
             end
             POLL_DSP: begin
-                
+                // Wait for convolution to complete, then write the output to the DAC once finished
             end
             POLL_SPI: begin
-                
+                // Wait for a new valid sample from the ADC
             end
             default: begin
                 nextState = RESET;
