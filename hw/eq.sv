@@ -373,14 +373,107 @@ module eq #(
     // FSM logic
     always_comb begin
         nextState = state;
+
+        // Write Signals
+        wrDSP = 0;
+        wrADC = 0;
+        wrDAC = 0;
+        wrAddrDSP = '0;
+        wrAddrADC = '0;
+        wrAddrDAC = '0;
+        wrDataDSP = '0;
+        wrDataADC = '0;
+        wrDataDAC = '0;
+
+        // Read Signals
+        rdDSP = 0;
+        rdADC = 0;
+        rdDAC = 0;
+        rdAddrDSP = '0;
+        rdAddrADC = '0;
+        rdAddrDAC = '0;
+        rdDataDSP = '0;
+        rdDataADC = '0;
+        rdDataDAC = '0;
         case(state)
             RESET: begin
-                wrDSPAddr = 9'h000;
+                wrAddrDSP = 9'h000;
                 wrDSP = 1;
-                if (wrDone) nextState = INIT;
+                if (wrDoneDSP) begin
+                    wrDSP = 0;
+                    nextState = INIT;
+                end
             end
             INIT: begin
-                
+                if(wrMain) begin
+                    case(wrAddrMain)
+                        DSP_CHANNEL_SEL_ADDR: begin
+                            // Select the channel to use
+                            wrAddrDSP = wrAddrMain;
+                            wrDataDSP = wrDataMain;
+                            wrDSP = 1;
+                        end
+                        DSP_BUFFER_WRITE_ADDR: begin
+                            // Write initial buffer values
+                            wrAddrDSP = wrAddrMain;
+                            wrDataDSP = wrDataMain;
+                            wrDSP = 1;
+                        end
+                        DSP_BUFFER_WRITE_ADDR_RIGHT: begin
+                            // Write filter coefficients
+                            wrAddrDSP = wrAddrMain;
+                            wrDataDSP = wrDataMain;
+                            wrDSP = 1;
+                        end
+                        DSP_FILTER_SEL_ADDR: begin
+                            // Choose which band to write filter coefficients to
+                            wrAddrDSP = wrAddrMain;
+                            wrDataDSP = wrDataMain;
+                            wrDSP = 1;
+                        end
+                        DSP_FILTER_WRITE_ADDR: begin
+                            // Write a filter coefficient to the selected band
+                            wrAddrDSP = wrAddrMain;
+                            wrDataDSP = wrDataMain;
+                            wrDSP = 1;
+                        end
+                        SPI_CONV_CYCLES_CONFIG_ADDR: begin
+                            // Select the number of clock cycles for each sample
+                            wrAddrADC = 6'h0C;
+                            wrDataADC = wrAddrMain;
+                            wrADC = 1;
+                            wrAddrDAC = 6'h0C;
+                            wrDataDAC = wrDataMain;
+                            wrDAC = 1;
+                        end
+                        ENABLE_ADDR: begin
+                            // Enable the equalizer and move to EN state to prepare for sampling
+                            wrAddrADC = 6'h04;
+                            wrAddrDAC = 6'h04;
+                            wrDataADC = wrDataMain;
+                            wrDataDAC = wrDataMain;
+                            wrADC = 1;
+                            wrDAC = 1;
+                            nextState = EN;
+                        end
+                        default: begin
+                            if((wrAddrMain & UPPER_MASK) == SPI_DATA_WIDTH_WR_UPPER): begin
+                                if(wrAddrMain[0]) begin
+                                    // Update data width of DAC controller
+                                    wrAddrDAC = 6'h08;
+                                    wrDataDAC = wrDataMain;
+                                    wrDAC = 1;
+                                end
+                                else begin
+                                    // Update data width of ADC controller
+                                    wrAddrADC = 6'h08;
+                                    wrDataADC = wrDataMain;
+                                    wrADC = 1;
+                                end
+                            end
+                        end
+                    endcase
+                end 
             end
             WR_FILTER: begin
                 
