@@ -60,7 +60,7 @@ module eq #(
     );
     
     // FSM States
-    typedef enum logic [3:0] {RESET, INIT, WR_FILTER, WR_BUFFER, EN, SAMPLE, POLL_DATAPATH, POLL_SPI} Statetype;
+    typedef enum logic [3:0] {RESET, INIT, WR_FILTER, WR_BUFFER, EN1, EN2, EN3, SAMPLE, POLL_DATAPATH, POLL_SPI} Statetype;
     Statetype state, nextState;
 
     // Address map
@@ -124,7 +124,7 @@ module eq #(
     // ADC Bus Signals
     logic wrADC, rdADC, wrDoneADC, rdDoneADC;
     logic [C_S_AXI_ADDR_WIDTH-1:0] wrAddrADC, rdAddrADC;
-    logic [C_S_AXI_DATA_WIDTH-1:0] wrDataADC, rdDataADC;
+    logic [C_S_AXI_DATA_WIDTH-1:0] wrDataADC, rdDataADC, sampleInD, sampleInQ, sampleOutD, sampleOutQ;
     
     // ADC Axi4Lite Bus
     logic AXI_AWVALID_ADC, AXI_AWREADY_ADC, AXI_WVALID_ADC, AXI_WREADY_ADC, AXI_ARVALID_ADC, AXI_ARREADY_ADC, AXI_RVALID_ADC, AXI_RREADY_ADC, AXI_BVALID_ADC, AXI_BREADY_ADC;
@@ -364,15 +364,22 @@ module eq #(
     always_ff @(posedge clk) begin
         if(reset) begin
             state <= RESET;
+            sampleInQ <= 0;
+            sampleOutQ <= 0;
         end
         else begin
             state <= nextState;
+            sampleInQ <= sampleInD;
+            sampleOutQ <= sampleOutD;
         end
     end
 
     // FSM logic
     always_comb begin
+        // Flip-Flop Inputs
         nextState = state;
+        sampleInD = sampleInQ;
+        sampleOutD = sampleOutQ;
 
         // Write Signals
         wrDSP = 0;
@@ -481,8 +488,24 @@ module eq #(
             WR_BUFFER: begin
                 // Only use if needed
             end
-            EN: begin
-                // Pull initial dummy samples before normal operation
+            EN1: begin
+                // Pull initial dummy samples before normal operation.
+                // Step 1: Wait for CONV to be pulled low for the first time
+                rdADC = 1;
+                sampleInD = rdDataADC;
+                if(sampleInD == NOT_DONE_SIGNAL) begin
+                    nextState = EN2;
+                end
+            end
+            EN2: begin
+                rdADC = 1;
+                sampleInD = rdDataADC;
+                if(sampleInD != NOT_DONE_SIGNAL) begin
+                    nextState = EN3;
+                end
+            end
+            EN3: begin
+                
             end
             SAMPLE: begin
                 // Write the current sample to the DAC and sample from the ADC, then write the new sample to the DSP datapath
