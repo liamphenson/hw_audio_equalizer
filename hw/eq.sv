@@ -282,7 +282,7 @@ module eq #(
     );
 
     // DSP Bus Signals
-    logic wrDSP, rdDSP, wrDoneDSP, rdDoneDSP;
+    logic wrDSP, rdDSP, wrDoneDSP, rdDoneDSP, rsampleD, rsampleQ;
     logic [C_S_AXI_ADDR_WIDTH-1:0] wrAddrDSP, rdAddrDSP;
     logic [C_S_AXI_DATA_WIDTH-1:0] wrDataDSP, rdDataDSP;
 
@@ -366,11 +366,13 @@ module eq #(
             state <= RESET;
             sampleInQ <= 0;
             sampleOutQ <= 0;
+            rsampleQ <= 0;
         end
         else begin
             state <= nextState;
             sampleInQ <= sampleInD;
             sampleOutQ <= sampleOutD;
+            rsampleQ <= rsampleD;
         end
     end
 
@@ -380,6 +382,7 @@ module eq #(
         nextState = state;
         sampleInD = sampleInQ;
         sampleOutD = sampleOutQ;
+        rsampleD = rsampleQ;
 
         // Write Signals
         wrDSP = 0;
@@ -491,16 +494,18 @@ module eq #(
             EN1: begin
                 // Pull initial dummy samples before normal operation.
                 // Step 1: Wait for CONV to be pulled low for the first time
+                rdAddrADC = 6'h10;
                 rdADC = 1;
                 sampleInD = rdDataADC;
-                if(sampleInD == NOT_DONE_SIGNAL) begin
+                if(sampleInQ == NOT_DONE_SIGNAL) begin
                     nextState = EN2;
                 end
             end
             EN2: begin
+                rdAddrADC = 6'h10;
                 rdADC = 1;
                 sampleInD = rdDataADC;
-                if(sampleInD != NOT_DONE_SIGNAL) begin
+                if(sampleInQ != NOT_DONE_SIGNAL) begin
                     nextState = EN3;
                 end
             end
@@ -509,12 +514,31 @@ module eq #(
             end
             SAMPLE: begin
                 // Write the current sample to the DAC and sample from the ADC, then write the new sample to the DSP datapath
+                wrAddrDSP = DSP_CONVOLUTION_ADDR_RIGHT;
+                wrDataDSP = sampleInQ;
+                wrDSP = 1;
+                nextState = POLL_DSP;
             end
             POLL_DSP: begin
                 // Wait for convolution to complete, then write the output to the DAC once finished
+                rdAddrDSP = 
+                rdDSP = 1;
+                sampleOutD = rdDataDSP;
+                if(sampleOutQ != NOT_DONE_SIGNAL) begin
+                    wrAddrDAC = 6'h10;
+                    wrDataDAC = sampleOutQ; // TODO: Modify this to represent an actual data write to the DAC controller
+                    wrDAC = 1;
+                    nextState = POLL_SPI;
+                end
             end
             POLL_SPI: begin
                 // Wait for a new valid sample from the ADC
+                rdAddrADC = 6'h10;
+                rdADC = 1;
+                sampleInD = rdDataADC;
+                if (sampleInD != NOT_DONE_SIGNAL) begin
+                    
+                end
             end
             default: begin
                 nextState = RESET;
