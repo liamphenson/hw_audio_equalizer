@@ -1,4 +1,45 @@
-#include <stdbool.h>
+/******************************************************************************
+* Copyright (C) 2002 - 2021 Xilinx, Inc.  All rights reserved.
+* Copyright (c) 2022 - 2023 Advanced Micro Devices, Inc. All Rights Reserved.
+* SPDX-License-Identifier: MIT
+******************************************************************************/
+
+/******************************************************************************/
+/**
+*
+* @file xuartlite_polled_example.c
+*
+* This file contains a design example using the UartLite driver (XUartLite) and
+* hardware device using the polled mode.
+*
+* @note
+*
+* The user must provide a physical loopback such that data which is
+* transmitted will be received.
+*
+* MODIFICATION HISTORY:
+* <pre>
+* Ver   Who  Date	 Changes
+* ----- ---- -------- -----------------------------------------------
+* 1.00a jhl  02/13/02 First release
+* 1.00a sv   06/13/05 Minor changes to comply to Doxygen and coding guidelines
+* 2.00a ktn  10/20/09 Updated this example to wait for valid data in receive
+*		      fifo instead of Tx fifo empty to update receive buffer
+*		      and minor changes as per coding guidelines.
+* 3.2   ms   01/23/17 Added xil_printf statement in main function to
+*                     ensure that "Successfully ran" and "Failed" strings
+*                     are available in all examples. This is a fix for
+*                     CR-965028.
+* 3.9   gm   07/08/23 Added SDT support
+* </pre>
+******************************************************************************/
+
+/***************************** Include Files *********************************/
+
+#include "xparameters.h"
+#include "platform.h"
+#include "xstatus.h"
+#include "xuartlite.h"
 #include "xil_printf.h"
 #include "filter0.h"
 #include "filter1.h"
@@ -15,119 +56,247 @@
 #include "filter12.h"
 #include "input.h"
 
-#define WAVE_SIZE 1000
-#define OUTPUT_SIZE 500
-#define BUFFER_SIZE 279
-#define NUM_BANDS 13
-#define MASK_17 0x00020000
-#define MASK_16_15 0x00018000
+/************************** Constant Definitions *****************************/
 
-short lbuffer[BUFFER_SIZE];
-short rbuffer[BUFFER_SIZE];
-short* wave_in = input;
-short atten_factors[NUM_BANDS] = {0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000};
-short* filter_pointers[NUM_BANDS] = {filter0, filter1, filter2, filter3, filter4, filter5, filter6, filter7, filter8, filter9, filter10, filter11, filter12};
-short output_left[OUTPUT_SIZE] = {0};
-short output_right[OUTPUT_SIZE] = {0};
+/*
+ * The following constants map to the XPAR parameters created in the
+ * xparameters.h file. They are defined here such that a user can easily
+ * change all the needed parameters in one place.
+ */
+#ifndef SDT
+#define UARTLITE_DEVICE_ID	XPAR_UARTLITE_0_DEVICE_ID
+#else
+#define XUARTLITE_BASEADDRESS	XPAR_XUARTLITE_0_BASEADDR
+#endif
 
-void initBuffer(short* buffer){
-	for(int i = 0; i < BUFFER_SIZE; i++){
-		buffer[i] = 0;
+/*
+ * The following constant controls the length of the buffers to be sent
+ * and received with the UartLite, this constant must be 16 bytes or less since
+ * this is a single threaded non-interrupt driven example such that the
+ * entire buffer will fit into the transmit and receive FIFOs of the UartLite.
+ */
+#define TEST_BUFFER_SIZE 26
+#define EQ_BASE_ADDR 0x10000
+#define NOT_DONE_SIGNAL 0x00010000
+#define FILTER_SIZE 279
+
+/**************************** Type Definitions *******************************/
+
+
+/***************** Macros (Inline Functions) Definitions *********************/
+
+
+/************************** Function Prototypes ******************************/
+#ifndef SDT
+int UartLitePolledExample(u16 DeviceId);
+#else
+int UartLitePolledExample(UINTPTR BaseAddress);
+#endif
+
+/************************** Variable Definitions *****************************/
+
+XUartLite UartLite;		/* Instance of the UartLite Device */
+short* filters[13] = {filter0, filter1, filter2, filter3, filter4, filter5, filter6, filter7, filter8, filter9, filter10, filter11, filter12};
+short initial_atten_factors[13] = {0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000, 0x4000};
+
+/*
+ * The following buffers are used in this example to send and receive data
+ * with the UartLite.
+ */
+u8 SendBuffer[TEST_BUFFER_SIZE];	/* Buffer for Transmitting Data */
+u8 RecvBuffer[TEST_BUFFER_SIZE];	/* Buffer for Receiving Data */
+
+/*****************************************************************************/
+/**
+*
+* Main function to call the Uartlite polled example.
+*
+*
+* @return	XST_SUCCESS if successful, otherwise XST_FAILURE.
+*
+* @note		None.
+*
+******************************************************************************/
+int main()
+{
+	init_platform();
+    xil_printf("Starting...\n");
+
+    int Status;
+    unsigned int ReceivedCount = 0;
+    int Index;
+
+    volatile unsigned int* RESET_PTR = (unsigned int*)EQ_BASE_ADDR;
+    volatile unsigned int* BUFFER_WRITE_PTR = (unsigned int*)(EQ_BASE_ADDR + 0x10);
+    volatile unsigned int* BUFFER_WRITE_PTR_RIGHT = (unsigned int*)(EQ_BASE_ADDR + 0x14);
+    volatile unsigned int* FILTER_SEL_PTR = (unsigned int*)(EQ_BASE_ADDR + 0x18);
+    volatile unsigned int* ENABLE_PTR = (unsigned int*)(EQ_BASE_ADDR + 0x1C);
+    volatile unsigned int* FILTER_WRITE_PTR = (unsigned int*)(EQ_BASE_ADDR + 0x20);
+    volatile unsigned int* ATTEN_WRITE_PTR = (unsigned int*)(EQ_BASE_ADDR + 0x24);
+    volatile unsigned int* CONV_CYCLES_WRITE_PTR = (unsigned int*)(EQ_BASE_ADDR + 0x28);
+    volatile unsigned int* ADC_DATA_WIDTH_WRITE_PTR = (unsigned int*)(EQ_BASE_ADDR + 0x2C);
+    volatile unsigned int* DAC_DATA_WIDTH_WRITE_PTR = (unsigned int*)(EQ_BASE_ADDR + 0x30);
+
+#ifndef SDT
+    Status = XUartLite_Initialize(&UartLite, UARTLITE_DEVICE_ID);
+#else
+    Status = XUartLite_Initialize(&UartLite, XUARTLITE_BASEADDRESS);
+#endif
+
+    if (Status != XST_SUCCESS) {
+        return XST_FAILURE;
+    }
+
+    *RESET_PTR = 1;
+
+    // TODO: Write initial buffer values to each channel
+    for(int i = 0; i < FILTER_SIZE; i++){
+    	*BUFFER_WRITE_PTR = 0;
+    }
+
+    for(int i = 0; i < FILTER_SIZE; i++){
+    	*BUFFER_WRITE_PTR_RIGHT = 0;
+    }
+
+    for(Index = 0; Index < 13; Index++){
+        // TODO: Write attenuation factors and filter coefficients
+    	*FILTER_SEL_PTR = Index;
+    	*ATTEN_WRITE_PTR = initial_atten_factors[Index];
+    	for(int j = 0; j < FILTER_SIZE; j++){
+    		*FILTER_WRITE_PTR = filters[Index][j];
+    	}
+    }
+
+    // Configure SPI controllers
+    *CONV_CYCLES_WRITE_PTR = 300;
+    *ADC_DATA_WIDTH_WRITE_PTR = 16;
+    *DAC_DATA_WIDTH_WRITE_PTR = 24;
+
+    // Enable the equalizer
+    *ENABLE_PTR = 1;
+
+    xil_printf("Equalizer Ready");
+    while(1){
+        ReceivedCount = 0;
+
+        while(1){
+            ReceivedCount += XUartLite_Recv(&UartLite,
+                RecvBuffer + ReceivedCount,
+                TEST_BUFFER_SIZE - ReceivedCount);
+
+            if (ReceivedCount == TEST_BUFFER_SIZE){
+                break;
+            }
+        }
+
+        // TODO: Decode coefficient values and write them
+        for(Index = 0; Index < 13; Index++){
+        	*FILTER_SEL_PTR = Index;
+        	*ATTEN_WRITE_PTR = ((RecvBuffer[2 * Index] << 8) | (RecvBuffer[2 * Index + 1]));
+        }
+    }
+}
+
+
+/****************************************************************************/
+/**
+* This function does a minimal test on the UartLite device and driver as a
+* design example. The purpose of this function is to illustrate
+* how to use the XUartLite component.
+*
+* This function sends data and expects to receive the data through the UartLite
+* such that a  physical loopback must be done with the transmit and receive
+* signals of the UartLite.
+*
+* This function polls the UartLite and does not require the use of interrupts.
+*
+* @param	DeviceId is the Device ID of the UartLite and is the
+*		XPAR_<uartlite_instance>_DEVICE_ID value from xparameters.h.
+*
+* @return	XST_SUCCESS if successful, XST_FAILURE if unsuccessful.
+*
+*
+* @note
+*
+* This function calls the UartLite driver functions in a blocking mode such that
+* if the transmit data does not loopback to the receive, this function may
+* not return.
+*
+****************************************************************************/
+#ifndef SDT
+int UartLitePolledExample(u16 DeviceId)
+#else
+int UartLitePolledExample(UINTPTR BaseAddress)
+#endif
+{
+	int Status;
+	unsigned int SentCount;
+	unsigned int ReceivedCount = 0;
+	int Index;
+
+	/*
+	 * Initialize the UartLite driver so that it is ready to use.
+	 */
+#ifndef	SDT
+	Status = XUartLite_Initialize(&UartLite, DeviceId);
+#else
+	Status = XUartLite_Initialize(&UartLite, BaseAddress);
+#endif
+	if (Status != XST_SUCCESS) {
+		return XST_FAILURE;
 	}
-}
 
-int next_circ_index(int curr_index){
-	if(curr_index < BUFFER_SIZE - 1){
-		return curr_index + 1;
+	/*
+	 * Perform a self-test to ensure that the hardware was built correctly.
+	 */
+	Status = XUartLite_SelfTest(&UartLite);
+	if (Status != XST_SUCCESS) {
+		return XST_FAILURE;
 	}
-	return 0;
-}
 
-int prev_circ_index(int curr_index){
-	if(curr_index > 0){
-		return curr_index - 1;
+	/*
+	 * Initialize the send buffer bytes with a pattern to send and the
+	 * the receive buffer bytes to zero.
+	 */
+	for (Index = 0; Index < TEST_BUFFER_SIZE; Index++) {
+		SendBuffer[Index] = Index;
+		RecvBuffer[Index] = 0;
 	}
-	return BUFFER_SIZE - 1;
-}
 
-void init(){
-	initBuffer(lbuffer);
-	initBuffer(rbuffer);
-}
+	/*
+	 * Send the buffer through the UartLite waiting til the data can be sent
+	 * (block), if the specified number of bytes was not sent successfully,
+	 * then an error occurred.
+	 */
+//	SentCount = XUartLite_Send(&UartLite, SendBuffer, TEST_BUFFER_SIZE);
+//	if (SentCount != TEST_BUFFER_SIZE) {
+//		return XST_FAILURE;
+//	}
 
-short Filter(int curr_index, bool right_channel, int band){
-	int i = curr_index;
-	int sum = 0;
-	short f, g;
-	short* band_filter = filter_pointers[band];
-	for(int j = 0; j < BUFFER_SIZE; j++){
-		f = right_channel ? rbuffer[i] : lbuffer[i];
-		g = band_filter[j];
-		sum += f * g;
-		i = prev_circ_index(i);
-	}
-	return (short)(((sum >> 14) + 1) >> 1);
-}
-
-int main(){
-	init();
-	int index_left = 0;
-	int index_right = 0;
-	int out_index_left = 0;
-	int out_index_right = 0;
-	bool rsample = 0;
-	short filter_outputs[NUM_BANDS];
-	int raw_output = 0;
-
-	for(int i = 0; i < WAVE_SIZE; i++){
-		// Collect filter outputs
-		raw_output = 0;
-		if(rsample){
-			rbuffer[index_right] = wave_in[i];
-			for(int k = 0; k < NUM_BANDS; k++){
-				filter_outputs[k] = Filter(index_right, rsample, k);
-			}
-			index_right = next_circ_index(index_right);
-		} else{
-			lbuffer[index_right] = wave_in[i];
-			for(int k = 0; k < NUM_BANDS; k++){
-				filter_outputs[k] = Filter(index_left, rsample, k);
-			}
-			index_left = next_circ_index(index_left);
+	/*
+	 * Receive the number of bytes which is transferred.
+	 * Data may be received in fifo with some delay hence we continuously
+	 * check the receive fifo for valid data and update the receive buffer
+	 * accordingly.
+	 */
+	while (1) {
+		ReceivedCount += XUartLite_Recv(&UartLite,
+						RecvBuffer + ReceivedCount,
+						TEST_BUFFER_SIZE - ReceivedCount);
+		if (ReceivedCount == TEST_BUFFER_SIZE) {
+			break;
 		}
-
-		// Multiply the filter outputs by the attenuation factors and accumulate them
-		for(int j = 0; j < NUM_BANDS; j++){
-			raw_output += filter_outputs[j] * atten_factors[j];
-		}
-
-		int shifted_output = ((raw_output >> 13) + 1) >> 1;
-		short rounded_output;
-		bool pos_overflow = !(shifted_output & MASK_17) && (shifted_output & MASK_16_15);
-		bool neg_overflow = (shifted_output & MASK_17) && !(shifted_output & MASK_16_15);
-
-		if(pos_overflow) rounded_output = 0x7fff;
-		else if(neg_overflow) rounded_output = 0x8000;
-		else rounded_output = (short)shifted_output;
-
-		if(rsample) {
-			output_right[out_index_right] = rounded_output;
-			out_index_right++;
-		}
-		else {
-			output_left[out_index_left] = rounded_output;
-			out_index_left++;
-		}
-		rsample = !rsample;
 	}
 
-	// Print the final results
-	xil_printf("Left Channel:\n");
-	for(int i = 0; i < OUTPUT_SIZE; i++){
-		xil_printf("%d\n", output_left[i]);
+	/*
+	 * Check the receive buffer data against the send buffer and verify the
+	 * data was correctly received.
+	 */
+	for (Index = 0; Index < TEST_BUFFER_SIZE; Index++) {
+		if (SendBuffer[Index] != RecvBuffer[Index]) {
+			return XST_FAILURE;
+		}
 	}
-	xil_printf("Right Channel:\n");
-	for(int j = 0; j < OUTPUT_SIZE; j++){
-		xil_printf("%d\n", output_right[j]);
-	}
+
+	return XST_SUCCESS;
 }
