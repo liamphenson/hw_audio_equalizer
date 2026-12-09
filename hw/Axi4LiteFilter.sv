@@ -51,16 +51,14 @@ module Axi4LiteDatapath #
         output logic  S_AXI_BVALID,
         input  logic  S_AXI_BREADY
     );
-    
-    logic [C_S_AXI_DATA_WIDTH-1:0] rdDataS;
-    
+        
     Axi4LiteSupporter #(.C_S_AXI_ADDR_WIDTH(C_S_AXI_ADDR_WIDTH),.C_S_AXI_DATA_WIDTH(C_S_AXI_DATA_WIDTH)) Axi4LiteSupporter1 (
     // Simple Bus
     .wrAddr(wrAddr),                    // output   [C_S_AXI_ADDR_WIDTH-1:0]
     .wrData(wrData),                    // output   [C_S_AXI_DATA_WIDTH-1:0]
     .wr(wr),                            // output
     .rdAddr(rdAddr),                    // output   [C_S_AXI_ADDR_WIDTH-1:0]
-    .rdData(rdDataS),                    // input    [C_S_AXI_ADDR_WIDTH-1:0]
+    .rdData(rdData),                    // input    [C_S_AXI_ADDR_WIDTH-1:0]
     .rd(rd),                            // output   
     // Axi4Lite Bus
     .S_AXI_ACLK(S_AXI_ACLK),            // input
@@ -90,7 +88,7 @@ module Axi4LiteDatapath #
         .WR_ADDR(wrAddr),
         .RD_ADDR(rdAddr),
         .WR_DATA(wrData),
-        .RD_DATA(rdDataS),
+        .RD_DATA(rdData),
         .WR(wr),
         .RD(rd)
     );
